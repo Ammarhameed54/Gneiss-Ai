@@ -9,9 +9,12 @@ abstract interface class NativeEngine {
 }
 
 class ChatTurn {
-  const ChatTurn(this.role, this.content);
+  const ChatTurn(this.role, this.content, {this.photo});
   final String role; // 'system' | 'user' | 'assistant'
   final String content;
+
+  /// An encoded picture to look at together with [content].
+  final Uint8List? photo;
 }
 
 class LlmSettings {
@@ -27,10 +30,16 @@ class LlmSettings {
 }
 
 abstract interface class LlmEngine implements NativeEngine {
-  Future<void> load(String path, {required int contextSize});
+  /// [photoReaderPath] is the extra file that lets some models see photos.
+  Future<void> load(
+    String path, {
+    required int contextSize,
+    String? photoReaderPath,
+  });
 
   /// Streams reply text. [turns] ends with the user's message.
   Stream<String> chat(List<ChatTurn> turns, LlmSettings settings);
+  Future<int> countTokens(String text);
   void stop();
 }
 

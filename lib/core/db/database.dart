@@ -7,10 +7,14 @@ part 'database.g.dart';
 class Models extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
+  // ignore: recursive_getters
   TextColumn get type => text().check(type.isIn(['llm', 'diffusion']))();
 
   /// Relative to the models directory: iOS moves the app container on update.
   TextColumn get filePath => text()();
+
+  /// The file that lets the model see photos, if it has one. Also relative.
+  TextColumn get photoReaderPath => text().nullable()();
   IntColumn get sizeBytes => integer()();
   TextColumn get sha256 => text()();
   TextColumn get quantization => text()();
@@ -33,8 +37,12 @@ class Messages extends Table {
   IntColumn get conversationId =>
       integer().references(Conversations, #id, onDelete: KeyAction.cascade)();
   TextColumn get role =>
+      // ignore: recursive_getters
       text().check(role.isIn(['user', 'assistant', 'system']))();
   TextColumn get content => text()();
+
+  /// File name inside the photos directory.
+  TextColumn get photo => text().nullable()();
   RealColumn get tokensPerSec => real().nullable()();
   IntColumn get ttftMs => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -54,11 +62,8 @@ class GeneratedImages extends Table {
   IntColumn get height => integer()();
 
   /// Cleared when the model is deleted; [modelName] keeps the label.
-  TextColumn get modelId => text().nullable().references(
-    Models,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
+  TextColumn get modelId =>
+      text().nullable().references(Models, #id, onDelete: KeyAction.setNull)();
   TextColumn get modelName => text()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
@@ -79,10 +84,16 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? driftDatabase(name: 'gneissai'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, _) async {
+      if (from < 2) {
+        await m.addColumn(models, models.photoReaderPath);
+        await m.addColumn(messages, messages.photo);
+      }
+    },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
   );
 
@@ -126,12 +137,33 @@ class AppDatabase extends _$AppDatabase {
   });
 
   // Conversations
-  Stream<List<Conversation>> watchConversations() =>
-      (select(conversations)..orderBy([
-            (c) => OrderingTerm.desc(c.updatedAt),
-            (c) => OrderingTerm.desc(c.id),
-          ]))
-          .watch();
+  /// Newest first. [search] matches titles and message text.
+  Stream<List<Conversation>> watchConversations({String search = ''}) {
+    final query = select(conversations)
+      ..orderBy([
+        (c) => OrderingTerm.desc(c.updatedAt),
+        (c) => OrderingTerm.desc(c.id),
+      ]);
+    if (search.isNotEmpty) {
+      query.where(
+        (c) =>
+            c.title.contains(search) |
+            existsQuery(
+              select(messages)..where(
+                (m) =>
+                    m.conversationId.equalsExp(c.id) &
+                    m.content.contains(search),
+              ),
+            ),
+      );
+    }
+    return query.watch();
+  }
+
+  Future<void> renameConversation(int id, String title) =>
+      (update(conversations)..where((c) => c.id.equals(id))).write(
+        ConversationsCompanion(title: Value(title)),
+      );
 
   Future<int> createConversation(String title, String systemPrompt) =>
       into(conversations).insert(
@@ -141,8 +173,12 @@ class AppDatabase extends _$AppDatabase {
   Future<Conversation> conversation(int id) =>
       (select(conversations)..where((c) => c.id.equals(id))).getSingle();
 
-  Future<void> deleteConversation(int id) =>
-      (delete(conversations)..where((c) => c.id.equals(id))).go();
+  /// Returns the photo files that belonged to it, for the caller to delete.
+  Future<List<String>> deleteConversation(int id) => transaction(() async {
+    final photos = [for (final message in await messagesOf(id)) ?message.photo];
+    await (delete(conversations)..where((c) => c.id.equals(id))).go();
+    return photos;
+  });
 
   Stream<List<Message>> watchMessages(int conversationId) =>
       _messages(conversationId).watch();
@@ -159,6 +195,7 @@ class AppDatabase extends _$AppDatabase {
     int conversationId,
     String role,
     String content, {
+    String? photo,
     double? tokensPerSec,
     int? ttftMs,
   }) => transaction(() async {
@@ -167,6 +204,7 @@ class AppDatabase extends _$AppDatabase {
         conversationId: conversationId,
         role: role,
         content: content,
+        photo: Value(photo),
         tokensPerSec: Value(tokensPerSec),
         ttftMs: Value(ttftMs),
       ),
@@ -177,9 +215,9 @@ class AppDatabase extends _$AppDatabase {
   });
 
   // Images
-  Stream<List<GeneratedImage>> watchImages() =>
-      (select(generatedImages)..orderBy([(i) => OrderingTerm.desc(i.id)]))
-          .watch();
+  Stream<List<GeneratedImage>> watchImages() => (select(
+    generatedImages,
+  )..orderBy([(i) => OrderingTerm.desc(i.id)])).watch();
 
   Future<GeneratedImage> addImage(GeneratedImagesCompanion image) =>
       into(generatedImages).insertReturning(image);
@@ -192,7 +230,6 @@ class AppDatabase extends _$AppDatabase {
     for (final row in await select(settings).get()) row.key: row.value,
   };
 
-  Future<void> putSetting(String key, String value) => into(
-    settings,
-  ).insertOnConflictUpdate(SettingsCompanion.insert(key: key, value: value));
+  Future<void> putSetting(String key, String value) => into(settings)
+      .insertOnConflictUpdate(SettingsCompanion.insert(key: key, value: value));
 }

@@ -26,6 +26,11 @@ const defaultSystemPrompt =
     'You are a helpful assistant running privately on the user\'s phone. '
     'Answer clearly and briefly.';
 
+const documentSystemPrompt =
+    'You write documents that are clear, correct and well organised. '
+    'Start with a title line beginning with "# ", then use short sections, '
+    'each with a "## " heading. Write only the document itself.';
+
 const _enhancer =
     'You write prompts for an image generator. Expand the user\'s idea into '
     'one detailed prompt: subject, setting, lighting, style, mood. '
@@ -63,10 +68,8 @@ EnhancedPrompt parseEnhancedPrompt(String reply, {required String original}) {
     final text = line.substring(match?.end ?? 0).trim();
     if (text.isNotEmpty) target.add(text);
   }
-  String clean(List<String> parts) => parts
-      .join(' ')
-      .replaceAll(RegExp(r'^["“”*\s]+|["“”*\s]+$'), '')
-      .trim();
+  String clean(List<String> parts) =>
+      parts.join(' ').replaceAll(RegExp(r'^["“”*\s]+|["“”*\s]+$'), '').trim();
   final prompt = clean(positive);
   final avoid = clean(negative);
   return EnhancedPrompt(

@@ -23,16 +23,23 @@ class MemoryOrchestrator {
   ActiveEngine get active => _active;
   Stream<ActiveEngine> get changes => _changes.stream;
 
-  Future<LlmEngine> acquireLlm(String path, {required int contextSize}) =>
-      _serialized(() async {
-        final key = '$path@$contextSize';
-        if (llm.isLoaded && _llmKey == key) return llm;
-        await _unloadAll();
-        await llm.load(path, contextSize: contextSize);
-        _llmKey = key;
-        _setActive(ActiveEngine.llm);
-        return llm;
-      });
+  Future<LlmEngine> acquireLlm(
+    String path, {
+    required int contextSize,
+    String? photoReaderPath,
+  }) => _serialized(() async {
+    final key = '$path@$contextSize@$photoReaderPath';
+    if (llm.isLoaded && _llmKey == key) return llm;
+    await _unloadAll();
+    await llm.load(
+      path,
+      contextSize: contextSize,
+      photoReaderPath: photoReaderPath,
+    );
+    _llmKey = key;
+    _setActive(ActiveEngine.llm);
+    return llm;
+  });
 
   Future<DiffusionEngine> acquireDiffusion(String path) =>
       _serialized(() async {

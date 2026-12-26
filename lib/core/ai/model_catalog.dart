@@ -1,6 +1,24 @@
 /// The two mutually exclusive model slots.
 enum ModelType { llm, diffusion }
 
+/// The second file a text model needs to look at photos.
+class PhotoReader {
+  const PhotoReader({
+    required this.file,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.maxEdge,
+  });
+
+  final String file;
+  final int sizeBytes;
+  final String sha256;
+
+  /// Photos are shrunk to this many pixels on the long side first. Larger ones
+  /// cost far more time than they add in understanding.
+  final int maxEdge;
+}
+
 /// A downloadable model, pinned to an exact revision and checksum.
 class CatalogModel {
   const CatalogModel({
@@ -16,6 +34,7 @@ class CatalogModel {
     required this.minRamMb,
     required this.license,
     required this.description,
+    this.photoReader,
     this.defaultSteps = 20,
     this.maxSteps = 30,
     this.defaultCfg = 7,
@@ -37,10 +56,16 @@ class CatalogModel {
   final String license;
   final String description;
 
+  /// Null when the model can't look at photos.
+  final PhotoReader? photoReader;
+
   /// Sampling defaults; only meaningful for diffusion models.
   final int defaultSteps;
   final int maxSteps;
   final double defaultCfg;
+
+  /// Everything a download fetches.
+  int get downloadBytes => sizeBytes + (photoReader?.sizeBytes ?? 0);
 }
 
 const modelCatalog = <CatalogModel>[
@@ -57,6 +82,28 @@ const modelCatalog = <CatalogModel>[
     minRamMb: 1800,
     license: 'Apache 2.0',
     description: 'Smallest and fastest. Good for short rewrites.',
+  ),
+  CatalogModel(
+    id: 'smolvlm2-500m-q8',
+    name: 'SmolVLM2 500M',
+    type: ModelType.llm,
+    repo: 'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
+    revision: 'ccd7aae53bcb1997355c2f094959e72b3642ce17',
+    file: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    sizeBytes: 436808704,
+    sha256: '6f67b8036b2469fcd71728702720c6b51aebd759b78137a8120733b4d66438bc',
+    quantization: 'Q8_0',
+    minRamMb: 2800,
+    license: 'Apache 2.0',
+    description: 'Describes photos and answers simple questions about them.',
+    photoReader: PhotoReader(
+      file: 'mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      sizeBytes: 108785184,
+      sha256:
+          '921dc7e259f308e5b027111fa185efcbf33db13f6e35749ddf7f5cdb60ef520b',
+      // One native tile. Anything larger is cut into several.
+      maxEdge: 512,
+    ),
   ),
   CatalogModel(
     id: 'llama-3.2-1b-q4km',
@@ -85,6 +132,27 @@ const modelCatalog = <CatalogModel>[
     minRamMb: 5000,
     license: 'Apache 2.0',
     description: 'Better reasoning and strong multilingual support.',
+  ),
+  CatalogModel(
+    id: 'qwen3-vl-2b-q4km',
+    name: 'Qwen3-VL 2B',
+    type: ModelType.llm,
+    repo: 'Qwen/Qwen3-VL-2B-Instruct-GGUF',
+    revision: '52d6c8ffea26cc873ac5ad116f8631268d7eb503',
+    file: 'Qwen3VL-2B-Instruct-Q4_K_M.gguf',
+    sizeBytes: 1107409952,
+    sha256: '089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae',
+    quantization: 'Q4_K_M',
+    minRamMb: 7000,
+    license: 'Apache 2.0',
+    description: 'Sees more detail in photos and reads text. For fast phones.',
+    photoReader: PhotoReader(
+      file: 'mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf',
+      sizeBytes: 445053216,
+      sha256:
+          'f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82',
+      maxEdge: 768,
+    ),
   ),
   CatalogModel(
     id: 'llama-3.2-3b-q4km',

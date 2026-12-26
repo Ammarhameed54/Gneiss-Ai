@@ -5,17 +5,39 @@ import 'engines.dart';
 /// llama.cpp chat engine. Inference runs in llamadart's worker isolate.
 class LlmService implements LlmEngine {
   LlamaEngine? _engine;
+  int _contextSize = 0;
+
+  /// Context set aside for a photo. The session counts only text.
+  static const _photoTokens = 640;
 
   @override
   bool get isLoaded => _engine != null;
 
   @override
-  Future<void> load(String path, {required int contextSize}) async {
+  Future<void> load(
+    String path, {
+    required int contextSize,
+    String? photoReaderPath,
+  }) async {
     await unload();
-    _engine = await LlamaEngine.load(
-      LlamaModel(ModelSource.path(path)),
+    _contextSize = contextSize;
+    Future<LlamaEngine> open() => LlamaEngine.load(
+      LlamaModel(
+        ModelSource.path(path),
+        projector: photoReaderPath == null
+            ? null
+            : ModelSource.path(photoReaderPath),
+      ),
       params: ModelParams(contextSize: contextSize),
     );
+    try {
+      _engine = await open();
+    } on LlamaException catch (error) {
+      // Starting the engine can time out while the phone is busy. By the
+      // second try its libraries are already in memory.
+      if (!'$error'.contains('Timed out')) rethrow;
+      _engine = await open();
+    }
   }
 
   @override
@@ -32,22 +54,27 @@ class LlmService implements LlmEngine {
     final session = ChatSession(
       engine,
       systemPrompt: system.isEmpty ? null : system,
+      maxContextTokens: dialogue.any((turn) => turn.photo != null)
+          ? _contextSize - _photoTokens
+          : null,
     );
     for (final turn in dialogue.take(dialogue.length - 1)) {
       session.addMessage(
-        LlamaChatMessage.fromText(
+        LlamaChatMessage.withContent(
           role: turn.role == 'user'
               ? LlamaChatRole.user
               : LlamaChatRole.assistant,
-          text: turn.content,
+          content: _parts(turn),
         ),
       );
     }
     final stream = session.create(
-      [LlamaTextContent(dialogue.last.content)],
+      _parts(dialogue.last),
       params: GenerationParams(
         maxTokens: settings.maxTokens,
         temp: settings.temperature,
+        // Emit every token: batching looks like stutter on slow phones.
+        streamBatchTokenThreshold: 1,
       ),
       enableThinking: false,
     );
@@ -55,6 +82,15 @@ class LlmService implements LlmEngine {
       if (chunk.text.isNotEmpty) yield chunk.text;
     }
   }
+
+  List<LlamaContentPart> _parts(ChatTurn turn) => [
+    if (turn.photo case final photo?) LlamaImageContent(bytes: photo),
+    LlamaTextContent(turn.content),
+  ];
+
+  @override
+  Future<int> countTokens(String text) async =>
+      await _engine?.getTokenCount(text) ?? 0;
 
   @override
   void stop() => _engine?.cancelGeneration();
